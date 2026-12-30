@@ -458,8 +458,11 @@ public class SettingsBackupRulesTest {
         v=valid();v.getJSONObject("settings").put("vgpStatusOverlay","yes");rejects(v);
         // Always Hit and field research automation travel with a backup.
         v=valid();v.getJSONObject("settings").put("throwAlwaysHit","true").put("researchClaim","true")
-            .put("researchRemove","false").put("researchCatch","true").put("researchSelected","BONUS_BERRY_EASY,CHALLENGE_BASE_HATCH_EASY_JUNE23");
+            .put("researchRemove","false").put("researchGlobalRemoveFilters","Raid\nHatch")
+            .put("researchCatch","true").put("researchSelected","BONUS_BERRY_EASY,CHALLENGE_BASE_HATCH_EASY_JUNE23");
         SettingsBackupRules.validate(v);
+        v=valid();v.getJSONObject("settings").put("researchGlobalRemoveFilters","Raid\nraid");rejects(v);
+        v=valid();v.getJSONObject("settings").put("researchGlobalRemoveFilters","Raid\n");rejects(v);
         v=valid();v.getJSONObject("settings").put("researchClaimSpecial","true").put("researchClaimTimed","false").put("researchTasks","true").put("researchTaskSnapshot","true");
         SettingsBackupRules.validate(v);
         for(String key:new String[]{"researchClaimSpecial","researchClaimTimed","researchClaimOther","researchTasks","researchTaskSnapshot","researchTaskThrow","researchTaskBerry","researchTaskEvolve"}){v=valid();v.getJSONObject("settings").put(key,"yes");rejects(v);}

@@ -112,7 +112,7 @@ void status(const char *phase,const std::string &message,const std::string &temp
 pgr_research::Config config(){
  pgr_research::Config c;auto tr=transport();if(!tr)return c;PgrRuntimeTransportSample a{},z{};
  if(tr->sample(&a)||!a.snapshot_fresh||a.fault)return c;
- static char s[pgr_research::kMaxTemplates*(pgr_research::kMaxTemplateBytes+1)+16];uint32_t n=0;
+ static char s[pgr_research::kMaxTemplates*(pgr_research::kMaxTemplateBytes+1)+pgr_research::kMaxFilters*(2*pgr_research::kMaxFilterBytes+1)+20];uint32_t n=0;
  if(tr->get_string(13,s,sizeof(s),&n)||n>=sizeof(s))return c;
  if(tr->sample(&z)||!z.snapshot_fresh||z.fault||a.snapshot_seq!=z.snapshot_seq)return c;
  pgr_research::Config parsed;if(n&&pgr_research::parse(s,n,parsed))c=parsed;return c;
@@ -144,7 +144,7 @@ struct State {
  Root promise;pgr_research::Action pending=pgr_research::NONE;std::string pending_templ;uint64_t since=0;
  std::set<std::string> handled;      // quest instances requested (or given up on); not requested again
  std::string pending_id;std::map<std::string,int> failed;std::map<std::string,uint64_t> not_before;  // removal retries
- std::map<std::string,std::string> labels;  // template -> "task text|reward", localized once
+ std::map<std::string,std::string> labels;
  std::string catalog;uint64_t next_scan=0,next_action=0,retry=0,window=0,recheck=0;unsigned actions=0;
  bool claims_waiting=false;  // logged once each time claims start waiting on the game
  bool capped=false;          // the action limit pause was reported for this window
@@ -195,14 +195,13 @@ std::string reward_label(void *quest,bool &encounter){
 // "<category>task text|reward · tag", cached per template once fully localized; until then retried
 // each scan. The game's tag (e.g. Event) tells apart tasks that share their text. Category: 'v' for a
 // task the game tags (any tag but Sponsored), else 'e' for a Pokemon encounter reward, else 'i' item.
-std::string label(void *quest,const std::string &id,const std::string &templ,int target){
+std::string label(void *quest,void *display,const std::string &templ,const std::string &description,int target){
  auto it=st.labels.find(templ);if(it!=st.labels.end())return it->second;
  std::string task=templ,tags;bool complete=false,tagged=false,encounter=false;
- try{Root qid=managed_string(id);void *args[]={qid.get()};Root display(call(st.quests.get(),"GetQuestDisplayProto",1,args));
-  if(display){const std::string key=text(object_field(display.get(),"Description","System.String"));task=localized(key);
-   complete=!key.empty()&&task!=key;
+ try{if(display){task=localized(description);
+   complete=!description.empty()&&task!=description;
    const auto at=task.find("{0}");if(at!=std::string::npos)task.replace(at,3,std::to_string(target));
-   try{const std::string key=text(object_field(display.get(),"TagString","System.String"));const std::string tag=localized(key);
+   try{const std::string key=text(object_field(display,"TagString","System.String"));const std::string tag=localized(key);
     if(!key.empty()&&tag!=key)tags=tag;
     std::string lower=key;for(char &c:lower)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     tagged=!key.empty()&&lower.find("sponsor")==std::string::npos;}catch(const Failure&){}}}
@@ -248,9 +247,16 @@ pgr_research::EvolutionGoals evolution_goals(const pgr_research::Config &c){
   if(enum_field(q.get(),"Status","Holoholo.Rpc.QuestProto.Types.Status",&k)!=st.active)continue;
   const int context=enum_field(q.get(),"QuestContext","Holoholo.Rpc.QuestProto.Types.Context",&k);
   const std::string id=text(object_field(q.get(),"QuestId","System.String"));if(id.empty())continue;
-  if(context==st.challenge&&c.remove&&!field<uint8_t>(q.get(),"IsBonusChallenge","System.Boolean")){
-   const auto templ=text(object_field(q.get(),"TemplateId","System.String"));
-   if(c.templates.count(templ))continue;
+  if(context==st.challenge&&!field<uint8_t>(q.get(),"IsBonusChallenge","System.Boolean")){
+   if(c.remove){const auto templ=text(object_field(q.get(),"TemplateId","System.String"));if(c.templates.count(templ))continue;}
+   if(!c.filters.empty()){
+    bool matched=false;
+    try{Root qid=managed_string(id);void *args[]={qid.get()};Root display(call(st.quests.get(),"GetQuestDisplayProto",1,args));
+     if(display){const auto description=text(object_field(display.get(),"Description","System.String"));
+      matched=pgr_research::matches_filter_text(description,localized(description),c);}}
+    catch(const Failure&){}
+    if(matched)continue;
+   }
   }
   Root multi(call(q.get(),"get_MultiPart"));
   if(!multi){evolution_goal(q.get(),"",goals);continue;}
@@ -331,7 +337,7 @@ bool snapshot_task(void *q,Snap &snap){
 }
 // Active field research, read from the game's own quest cache, with the snapshot tasks among it that the
 // buddy can complete.
-std::vector<pgr_research::Quest> field_research(std::vector<Snap> &snaps,int tasks){
+std::vector<pgr_research::Quest> field_research(std::vector<Snap> &snaps,const pgr_research::Config &c){
  Root qp(call(st.quests.get(),"get_QuestsProto"));require(bool(qp)&&class_name(qp.get())=="QuestsProto","Quest list identity");
  Root list(object_field(qp.get(),"Quest","Niantic.Protobuf.Collections.RepeatedField<Holoholo.Rpc.QuestProto>"));require(bool(list),"Quest list");
  const int n=count(list.get(),kMaxQuests);std::vector<pgr_research::Quest> out;std::string catalog;
@@ -348,11 +354,17 @@ std::vector<pgr_research::Quest> field_research(std::vector<Snap> &snaps,int tas
   if(void *goal=object_field(q.get(),"Goal","Holoholo.Rpc.QuestGoalProto")){Root g(goal);f.target=field<int>(g.get(),"Target","System.Int32");}
   bool valid=!f.templ.empty()&&f.templ.size()<=pgr_research::kMaxTemplateBytes;for(char c:f.templ)valid=valid&&pgr_research::template_char(c);
   if(!valid)continue;
-  try{if(tasks&&f.status==st.active&&f.target>0&&f.progress<f.target)note_needs(q.get(),tasks);}catch(const Failure&){}
-  try{Snap snap;if(f.status==st.active&&f.target>0&&f.progress<f.target&&!f.id.empty()&&snapshot_task(q.get(),snap)){
-   snap.key=f.id+"/snap//"+std::to_string(f.progress);snap.templ=f.templ;snap.need=f.target-f.progress;snaps.push_back(snap);}}catch(const Failure&){}
-  if(!f.bonus){const std::string l=label(q.get(),f.id,f.templ,f.target);const auto bar=l.find('|');
-   catalog+=(catalog.empty()?"":",")+std::string("{\"t\":")+quote(f.templ)+",\"d\":"+quote(l.substr(1,bar-1))+",\"r\":"+quote(l.substr(bar+1))+",\"c\":\""+l[0]+"\"}";}
+  Root display;
+  try{Root qid=managed_string(f.id);void *args[]={qid.get()};display=Root(call(st.quests.get(),"GetQuestDisplayProto",1,args));
+   if(display)f.description=text(object_field(display.get(),"Description","System.String"));}catch(const Failure&){}
+  if(!f.bonus){const std::string l=label(q.get(),display.get(),f.templ,f.description,f.target);const auto bar=l.find('|');
+   f.display=l.substr(1,bar-1);
+   catalog+=(catalog.empty()?"":",")+std::string("{\"t\":")+quote(f.templ)+",\"d\":"+quote(f.display)+",\"r\":"+quote(l.substr(bar+1))+",\"c\":\""+l[0]+"\"}";}
+  if(pgr_research::decide(f,c,st.challenge,st.active)!=pgr_research::REMOVE){
+   try{if(c.tasks&&f.status==st.active&&f.target>0&&f.progress<f.target)note_needs(q.get(),c.tasks);}catch(const Failure&){}
+   try{Snap snap;if(f.status==st.active&&f.target>0&&f.progress<f.target&&!f.id.empty()&&snapshot_task(q.get(),snap)){
+    snap.key=f.id+"/snap//"+std::to_string(f.progress);snap.templ=f.templ;snap.need=f.target-f.progress;snaps.push_back(snap);}}catch(const Failure&){}
+  }
   out.push_back(f);
  }
  if(catalog!=st.catalog){st.catalog=catalog;event("{\"kind\":\"research\",\"phase\":\"catalog\",\"tasks\":["+catalog+"]}");}
@@ -697,7 +709,7 @@ void step(uint64_t tid){
  if(text(call(st.player.get(),"get_PlayerId"))!=st.account){st=State{};return;}
  std::vector<Snap> snaps,story_snaps;const auto c=config();scan_needs=Needs{};const int need_tasks=c.valid?c.tasks&(pgr_research::kTaskThrow|pgr_research::kTaskBerry):0;
  st.evolution_scan=0;
- const auto quests=field_research(snaps,need_tasks);
+ const auto quests=field_research(snaps,c);
  wild_wanted.clear();
  // Story research is read apart from field research: a layout surprise there must not stop field research.
  std::vector<pgr_research::Story> stories;std::vector<std::string> story_templates;
@@ -720,7 +732,7 @@ void step(uint64_t tid){
   pgr_research::forget_unlisted(st.handled,listed,st.pending_id);pgr_research::forget_unlisted(st.failed,listed,st.pending_id);
   pgr_research::forget_unlisted(st.not_before,listed,st.pending_id);}
  // With nothing switched on the scan only keeps the task list for Settings current.
- if(!c.valid||(!c.claim&&!c.remove&&!c.catch_encounters&&!c.story&&!c.tasks)){st.next_scan=now+kOffScanMs;return;}
+ if(!c.valid||(!c.claim&&!c.remove&&!c.catch_encounters&&!c.story&&!c.tasks&&c.filters.empty())){st.next_scan=now+kOffScanMs;return;}
  if(now<st.next_action)return;
  if(now-st.window>=kWindowMs){st.window=now;st.actions=0;st.capped=false;}
  if(st.actions>=kMaxActionsPerWindow){

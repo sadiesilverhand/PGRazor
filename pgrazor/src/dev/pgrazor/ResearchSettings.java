@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.widget.CheckBox;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -128,6 +129,47 @@ public final class ResearchSettings {
         TextView removeHelp = new TextView(ui);
         removeHelp.setText("Deletes unfinished field research whose task is ticked below. Gym bonus tasks are never deleted.");
         body.addView(removeHelp);
+
+        TextView filterHeader = new TextView(ui); body.addView(filterHeader);
+        LinearLayout filterList = new LinearLayout(ui); filterList.setOrientation(LinearLayout.VERTICAL); body.addView(filterList);
+        boolean[] filtersExpanded = {false};
+        Runnable[] renderFilters = new Runnable[1];
+        renderFilters[0] = () -> {
+            List<String> filters = preferences.globalRemoveFilters();
+            filterHeader.setText((filtersExpanded[0] ? "▾ " : "▸ ") + "Global remove filters (" + filters.size() + ")");
+            filterHeader.setTypeface(filterHeader.getTypeface(), android.graphics.Typeface.BOLD);
+            filterHeader.setPadding(0, Theme.dp(ui, 12), 0, Theme.dp(ui, 12));
+            filterList.removeAllViews();
+            filterList.setVisibility(filtersExpanded[0] ? android.view.View.VISIBLE : android.view.View.GONE);
+            if (!filtersExpanded[0]) return;
+            TextView filterHelp = new TextView(ui);
+            filterHelp.setText("Case-insensitive fragments of the task text shown in game. Matching research is removed.");
+            filterList.addView(filterHelp);
+            for (int i = 0; i < filters.size(); i++) {
+                final int index = i;
+                LinearLayout row = new LinearLayout(ui); row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                TextView value = new TextView(ui); value.setText(filters.get(i));
+                value.setPadding(0, Theme.dp(ui, 8), Theme.dp(ui, 8), Theme.dp(ui, 8));
+                value.setOnClickListener(v -> filterDialog(activity, ui, "Edit remove filter", filters.get(index), text -> {
+                    preferences.replaceGlobalRemoveFilter(index, text); Control.saveSettings(); renderFilters[0].run();
+                }));
+                row.addView(value, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                Button delete = new Button(ui); delete.setText("Remove"); delete.setAllCaps(false);
+                delete.setOnClickListener(v -> {
+                    preferences.removeGlobalRemoveFilter(index); Control.saveSettings(); renderFilters[0].run();
+                });
+                row.addView(delete); filterList.addView(row);
+            }
+            Button addFilter = new Button(ui); addFilter.setText("Add filter"); addFilter.setAllCaps(false);
+            addFilter.setOnClickListener(v -> filterDialog(activity, ui, "Add remove filter", "", text -> {
+                preferences.addGlobalRemoveFilter(text); Control.saveSettings(); renderFilters[0].run();
+            }));
+            filterList.addView(addFilter);
+            Theme.style(filterList);
+        };
+        filterHeader.setOnClickListener(v -> { filtersExpanded[0] = !filtersExpanded[0]; renderFilters[0].run(); });
+        renderFilters[0].run();
 
         CheckBox catchEncounters = new CheckBox(ui); catchEncounters.setText("Auto-catch research encounters");
         catchEncounters.setChecked(preferences.catchEncounters()); body.addView(catchEncounters);
@@ -252,5 +294,23 @@ public final class ResearchSettings {
 
     private static void toast(Activity activity, String text) {
         Toast.makeText(activity, text == null || text.isEmpty() ? "Not saved." : text, Toast.LENGTH_SHORT).show();
+    }
+
+    private static void filterDialog(Activity activity, Context ui, String title, String current,
+                                     java.util.function.Consumer<String> save) {
+        EditText input = new EditText(ui);
+        input.setSingleLine(true); input.setText(current); input.setSelectAllOnFocus(true);
+        input.setHint("Description fragment");
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(ResearchPreferences.MAX_FILTER_TEXT)});
+        AlertDialog editor = Theme.builder(ui).setTitle(title).setView(input)
+            .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
+        editor.setOnShowListener(d -> {
+            Theme.chrome(editor); Theme.style(input);
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                try { save.accept(input.getText().toString()); editor.dismiss(); }
+                catch (IllegalArgumentException refused) { toast(activity, refused.getMessage()); }
+            });
+        });
+        editor.show();
     }
 }

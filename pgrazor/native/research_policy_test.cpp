@@ -15,6 +15,15 @@ Quest quest(int progress,int target,const char *templ="CHALLENGE_CATCH_EASY",boo
 int main(){
  Config c;
  assert(parses("R3|0|0|0|0|0|",c)&&c.valid&&!c.remove&&!c.claim&&c.templates.empty());
+ assert(c.filters.empty());
+ assert(parses("R4|0|0|0|0|0|1|",c)&&c.valid&&c.filters.empty());
+ assert(parses("R5|0|0|0|0|0||",c)&&c.valid&&c.filters.empty());
+ assert(parses("R5|0|0|0|0|0||52616964",c)&&c.filters.size()==1&&c.filters[0]=="Raid");
+ assert(parses("R5|1|1|0|0|0|TASK|52616964",c)&&c.templates.count("TASK")&&c.filters[0]=="Raid");
+ assert(!parses("R4|1|1|0|0|0|2|TASK",c)&&!c.valid);
+ assert(!parses("R4|1|1|0|0|0|",c)&&!c.valid);
+ for(const char *bad:{"R5|0|0|0|0|0|", "R5|0|0|0|0|0||5", "R5|0|0|0|0|0||GG", "R5|0|0|0|0|0||52616964,72616964", "R5|0|0|0|0|0||20", "R5|0|0|0|0|0||52616964,"})
+  assert(!parses(bad,c)&&!c.valid);
  assert(parses("R3|1|1|1|3|1|B_TWO,A_ONE",c)&&c.remove&&c.claim&&c.catch_encounters&&c.templates.size()==2&&c.templates.count("A_ONE"));
  assert(parses("R3|0|0|1|0|0|",c)&&c.catch_encounters&&!c.claim);
  assert(parses("R3|0|0|0|7|0|",c)&&(c.story&kStoryOther)&&!parses("R3|0|0|0|8|0|",c));
@@ -43,6 +52,17 @@ int main(){
  assert(decide(quest(2,5),c,challenge,active)==REMOVE);                // selected unfinished task
  assert(decide(quest(2,5,"OTHER_TASK"),c,challenge,active)==NONE);     // unselected task kept
  assert(decide(quest(2,5,"CHALLENGE_CATCH_EASY",true),c,challenge,active)==NONE);  // gym bonus kept
+ assert(parses("R5|0|0|0|0|0||52616964",c));
+ Quest filtered=quest(2,5);filtered.description="research_raID_challenge";
+ assert(decide(filtered,c,challenge,active)==REMOVE);
+ filtered.description="research_catch_challenge";assert(decide(filtered,c,challenge,active)==NONE);
+ filtered.display="Win a Raid";assert(decide(filtered,c,challenge,active)==REMOVE);
+ filtered.display.clear();assert(decide(filtered,c,challenge,active)==NONE);
+ filtered.description="research_raID_challenge";filtered.bonus=true;assert(decide(filtered,c,challenge,active)==NONE);
+ filtered.bonus=false;filtered.progress=5;assert(decide(filtered,c,challenge,active)==NONE);
+ filtered.progress=2;filtered.target=0;assert(decide(filtered,c,challenge,active)==NONE);
+ filtered.target=5;filtered.description.clear();assert(decide(filtered,c,challenge,active)==NONE);
+ assert(parses("R3|1|1|0|0|0|CHALLENGE_CATCH_EASY",c));
  Quest special=quest(2,5);special.context=1;assert(decide(special,c,challenge,active)==NONE);
  Quest done=quest(5,5);done.status=2;assert(decide(done,c,challenge,active)==NONE);  // already claimed
  Quest no_goal=quest(0,0,"OTHER_TASK");assert(decide(no_goal,c,challenge,active)==NONE);

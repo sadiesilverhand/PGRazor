@@ -671,11 +671,13 @@ export const featureGuides = [
       'Open Research from the Quick Menu, or from Settings > Automation.',
       'Turn on Auto-claim completed field research to claim tasks once their goal is met.',
       'Turn on Auto-delete selected tasks and tick the tasks to delete. They are grouped into Item, Encounter, and Event; search to find one.',
+      'Expand Global remove filters to add, edit, or remove your own description fragments.',
       'Turn on Auto-catch research encounters to catch waiting field research encounters without the encounter screen.',
     ],
     notes: [
       'Special, timed, and story research stay manual, and gym bonus tasks are never deleted.',
       'Tasks appear in the list as the game gives them to you while PGRazor runs.',
+      'Global remove filters match the displayed task text or its raw description key without regard to ASCII letter case. Matching unfinished field tasks are removed; gym bonus tasks stay.',
       'Auto-catch uses your Autopilot ball and throw settings, and each throw uses a ball. Caught Pokémon follow your transfer rules, including Keep All. It works alongside Autopilot.',
       'If you open a research reward encounter yourself, Auto throw leaves it for you to throw by hand.',
     ],

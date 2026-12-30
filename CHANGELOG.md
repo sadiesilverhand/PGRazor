@@ -4,6 +4,7 @@
 
 ### New features
 
+- **Research** adds **Global remove filters**. Add description fragments to automatically remove matching unfinished field research; gym bonus tasks stay.
 - **Daily Incense Session** and **EZ Button Dailies** now share a saved walking heading. Pick a compass direction, enter 0–359°, or leave it on Auto to follow your direction when the walk starts.
 - **Session stats** now shows a timer and your gains since opening the app. **Reset session** restarts just that timer and its counters, leaving the hourly, daily and weekly totals intact.
 - **Accounts** lets you update the saved password for each imported PTC account or choose to sign in through your browser. Open **⋯** beside the account to choose either option.

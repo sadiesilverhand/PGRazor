@@ -15,10 +15,12 @@ import java.util.TreeSet;
  */
 public final class ResearchPreferences {
     static final int MAX_TEMPLATES = 300, MAX_TEMPLATE = 96, MAX_TEXT = 160;
+    static final int MAX_FILTERS = 40, MAX_FILTER_TEXT = 96;
     private boolean claim, remove, catchEncounters;
     // Story research claimed for the player, and the tasks completed for them (a master switch and its kinds).
     private boolean claimSpecial, claimTimed, claimOther, tasks, taskSnapshot, taskThrow, taskBerry, taskEvolve;
     private final TreeSet<String> selected = new TreeSet<>();
+    private final List<String> globalRemoveFilters = new ArrayList<>();
     /** Catalog categories, in display order: item reward, Pokemon encounter reward, game-tagged task. */
     public static final String ITEM = "i", ENCOUNTER = "e", EVENT = "v";
     public static final String[] CATEGORIES = {ITEM, ENCOUNTER, EVENT};
@@ -31,6 +33,11 @@ public final class ResearchPreferences {
             char c = t.charAt(i);
             if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
         }
+        return true;
+    }
+    public static boolean validFilter(String value) {
+        if (value == null || value.isEmpty() || value.length() > MAX_FILTER_TEXT || !value.equals(value.trim())) return false;
+        for (int i = 0; i < value.length(); i++) if (value.charAt(i) < 32 || value.charAt(i) > 126) return false;
         return true;
     }
     private static String clean(String s) {
@@ -61,7 +68,13 @@ public final class ResearchPreferences {
         taskThrow = "true".equals(p.getProperty("researchTaskThrow"));
         taskBerry = "true".equals(p.getProperty("researchTaskBerry"));
         taskEvolve = "true".equals(p.getProperty("researchTaskEvolve"));
-        selected.clear(); catalog.clear();
+        selected.clear(); catalog.clear(); globalRemoveFilters.clear();
+        for (String value : p.getProperty("researchGlobalRemoveFilters", "").split("\n", -1)) {
+            if (!validFilter(value) || globalRemoveFilters.size() >= MAX_FILTERS) continue;
+            boolean duplicate = false;
+            for (String existing : globalRemoveFilters) if (existing.equalsIgnoreCase(value)) { duplicate = true; break; }
+            if (!duplicate) globalRemoveFilters.add(value);
+        }
         for (String t : p.getProperty("researchSelected", "").split(",", -1))
             if (validTemplate(t) && selected.size() < MAX_TEMPLATES) selected.add(t);
         // Categories saved before format 2 were derived without the event tag, so they are re-read.
@@ -76,6 +89,7 @@ public final class ResearchPreferences {
     public synchronized void write(Properties p) {
         p.setProperty("researchClaim", String.valueOf(claim));
         p.setProperty("researchRemove", String.valueOf(remove));
+        p.setProperty("researchGlobalRemoveFilters", String.join("\n", globalRemoveFilters));
         p.setProperty("researchCatch", String.valueOf(catchEncounters));
         p.setProperty("researchClaimSpecial", String.valueOf(claimSpecial));
         p.setProperty("researchClaimTimed", String.valueOf(claimTimed));
@@ -96,16 +110,25 @@ public final class ResearchPreferences {
         p.setProperty("researchCatalogFormat", "2");
     }
     /**
-     * {@code R3|remove|claim|catch|story|tasks|T1,T2,...}: story is 1 Special + 2 Timed + 4 other, tasks is 1 snapshots + 2 throws
+     * {@code R5|remove|claim|catch|story|tasks|T1,T2,...|hexFilter1,hexFilter2,...}: story is 1 Special + 2 Timed + 4 other, tasks is 1 snapshots + 2 throws
      * + 4 berries + 8 evolutions (only while the master switch is on); selected templates are sent only while removal is on.
      */
     public synchronized String config() {
-        return "R3|" + (remove ? 1 : 0) + "|" + (claim ? 1 : 0) + "|" + (catchEncounters ? 1 : 0) + "|"
+        StringBuilder filters = new StringBuilder();
+        final char[] hex = "0123456789ABCDEF".toCharArray();
+        for (String value : globalRemoveFilters) {
+            if (filters.length() > 0) filters.append(',');
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                filters.append(hex[c >>> 4]).append(hex[c & 15]);
+            }
+        }
+        return "R5|" + (remove ? 1 : 0) + "|" + (claim ? 1 : 0) + "|" + (catchEncounters ? 1 : 0) + "|"
             + ((claimSpecial ? 1 : 0) + (claimTimed ? 2 : 0) + (claimOther ? 4 : 0)) + "|" + (tasks ? (taskSnapshot ? 1 : 0) + (taskThrow ? 2 : 0) + (taskBerry ? 4 : 0) + (taskEvolve ? 8 : 0) : 0) + "|"
-            + (remove ? String.join(",", selected) : "");
+            + (remove ? String.join(",", selected) : "") + "|" + filters;
     }
     synchronized boolean automating() {
-        return claim || claimSpecial || claimTimed || claimOther || (remove && !selected.isEmpty())
+        return claim || claimSpecial || claimTimed || claimOther || (remove && !selected.isEmpty()) || !globalRemoveFilters.isEmpty()
             || (tasks && (taskSnapshot || taskThrow || taskBerry || taskEvolve));
     }
     public synchronized boolean claimSpecial() { return claimSpecial; }
@@ -129,6 +152,24 @@ public final class ResearchPreferences {
     public synchronized boolean remove() { return remove; }
     public synchronized void setClaim(boolean on) { claim = on; }
     public synchronized void setRemove(boolean on) { remove = on; }
+    public synchronized List<String> globalRemoveFilters() { return new ArrayList<>(globalRemoveFilters); }
+    public synchronized void addGlobalRemoveFilter(String value) {
+        if (!validFilter(value)) throw new IllegalArgumentException("Enter 1–" + MAX_FILTER_TEXT + " printable ASCII characters without outer spaces.");
+        if (globalRemoveFilters.size() >= MAX_FILTERS) throw new IllegalArgumentException("Add at most " + MAX_FILTERS + " filters.");
+        for (String existing : globalRemoveFilters) if (existing.equalsIgnoreCase(value)) throw new IllegalArgumentException("That filter already exists.");
+        globalRemoveFilters.add(value);
+    }
+    public synchronized void replaceGlobalRemoveFilter(int index, String value) {
+        if (index < 0 || index >= globalRemoveFilters.size()) throw new IllegalArgumentException("Filter no longer exists.");
+        if (!validFilter(value)) throw new IllegalArgumentException("Enter 1–" + MAX_FILTER_TEXT + " printable ASCII characters without outer spaces.");
+        for (int i = 0; i < globalRemoveFilters.size(); i++)
+            if (i != index && globalRemoveFilters.get(i).equalsIgnoreCase(value)) throw new IllegalArgumentException("That filter already exists.");
+        globalRemoveFilters.set(index, value);
+    }
+    public synchronized void removeGlobalRemoveFilter(int index) {
+        if (index < 0 || index >= globalRemoveFilters.size()) throw new IllegalArgumentException("Filter no longer exists.");
+        globalRemoveFilters.remove(index);
+    }
     public synchronized boolean catchEncounters() { return catchEncounters; }
     public synchronized void setCatchEncounters(boolean on) { catchEncounters = on; }
     public synchronized boolean selected(String template) { return selected.contains(template); }
