@@ -112,6 +112,9 @@ struct EvolutionGate {
   return true;
  }
 };
+// Only active field research (context == challenge) is ever touched. A met goal is claimed when
+// claiming is on and is never removed; an unmet goal is removed only when its exact template is
+// selected. Gym bonus tasks are never removed.
 enum Action {NONE,CLAIM,REMOVE};
 inline bool matches_filter_text(const std::string &description,const std::string &display,const Config &c){
  for(const auto &filter:c.filters)
